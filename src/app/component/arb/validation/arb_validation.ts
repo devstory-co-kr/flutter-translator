@@ -13,10 +13,14 @@ export enum InvalidType {
   invalidParameterName = "Incorrect parameter name",
   invalidParentheses = "Incorrect number of parentheses",
   undecodedHtmlEntityExists = "Undecoded html entity exists",
+  sourceChanged = "Source value changed since the last translation",
+  notInHistory = "Not in translation history",
+  unusedKey = "Key does not exist in source",
 }
 
 export interface ValidationResult {
-  sourceValidationData: TextStatistic;
+  // undefined for InvalidType.unusedKey (the key is not in the source)
+  sourceValidationData?: TextStatistic;
   invalidType: InvalidType;
   invalidMessage?: string;
   sourceARB: ARB;

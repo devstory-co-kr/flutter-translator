@@ -259,6 +259,10 @@ export class McpBridge {
           request.sessionId,
           request.translations,
         );
+      case "keep":
+        return this.keep_translation(request.sessionId);
+      case "delete_unused":
+        return this.delete_unused_keys();
       case "iap_list":
         return this.iap_list();
       case "iap_start":
@@ -361,6 +365,7 @@ export class McpBridge {
       languageCode: string;
       fileName: string;
       count: number;
+      unusedKeys: string[];
     }[] = [];
     for (const language of targetLanguages) {
       if (
@@ -379,11 +384,16 @@ export class McpBridge {
         targetData,
         history,
       ).length;
-      if (count > 0) {
+      const unusedKeys = this.arbValidationRepository.getUnusedKeys(
+        sourceARB.data,
+        targetData,
+      );
+      if (count > 0 || unusedKeys.length > 0) {
         targets.push({
           languageCode: language.languageCode,
           fileName: path.basename(targetArbPath),
           count,
+          unusedKeys,
         });
       }
     }
@@ -453,6 +463,24 @@ export class McpBridge {
       }
     }
 
+    // When the source was edited after the last translation, hand over the
+    // previous source and the current translations so Claude can tell a minor
+    // edit (keep_translation) from a change of meaning (re-translate).
+    const previousSource: string | undefined = history[key];
+    const isSourceChanged =
+      previousSource !== undefined && previousSource !== sourceARB.data[key];
+    const current: Record<string, string> = {};
+    if (isSourceChanged) {
+      for (const langCode of missingIn) {
+        const targetArbPath =
+          await this.languageService.getARBPathFromLanguageCode(langCode);
+        const val = (await this.readTargetData(targetArbPath))[key];
+        if (typeof val === "string" && val !== "") {
+          current[langCode] = val;
+        }
+      }
+    }
+
     const sessionId = crypto.randomUUID();
     this.sessions.set(sessionId, { key, missingIn });
 
@@ -464,6 +492,7 @@ export class McpBridge {
         key,
         source: sourceARB.data[key],
         missingIn,
+        ...(isSourceChanged ? { previousSource, current } : {}),
         ...(Object.keys(reference).length > 0 ? { reference } : {}),
       },
     };
@@ -595,13 +624,89 @@ export class McpBridge {
     const ok = failures.length === 0;
     if (ok) {
       this.sessions.delete(sessionId);
-      // mark this source value as translated so it is no longer detected as changed
-      this.historyService.update({
-        ...this.historyService.get().data,
-        [key]: source,
-      });
+      this.markTranslated(key, source);
     }
     return { ok, written, failures };
+  }
+
+  // Mark this source value as translated so it is no longer detected as changed.
+  private markTranslated(key: string, source: string): void {
+    this.historyService.update({
+      ...this.historyService.get().data,
+      [key]: source,
+    });
+  }
+
+  // action: keep — the source edit does not change the meaning, so keep the
+  // existing translations of the session's key and only mark it translated.
+  private async keep_translation(sessionId: string): Promise<unknown> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return { error: `Unknown sessionId: ${sessionId}` };
+    }
+
+    const { key, missingIn } = session;
+    const lacking: string[] = [];
+    for (const langCode of missingIn) {
+      const targetArbPath =
+        await this.languageService.getARBPathFromLanguageCode(langCode);
+      const val = (await this.readTargetData(targetArbPath))[key];
+      if (typeof val !== "string" || val === "") {
+        lacking.push(langCode);
+      }
+    }
+    if (lacking.length > 0) {
+      return {
+        error:
+          `No existing translation to keep in: ${lacking.join(", ")}. ` +
+          "Translate this key with finish_translation instead.",
+      };
+    }
+
+    const sourceARB = await this.arbService.getSourceARB();
+    this.sessions.delete(sessionId);
+    this.markTranslated(key, sourceARB.data[key]);
+    return { ok: true, key };
+  }
+
+  // action: delete_unused — remove the keys a target ARB has but the source
+  // does not ("@" metadata included), as ARB - Translate does.
+  private async delete_unused_keys(): Promise<unknown> {
+    const sourceARB = await this.arbService.getSourceARB();
+    const targetLanguages = await this.arbService.getTargetLanguageList();
+    const excludeSet = this.getExcludeLanguageCodeSet();
+
+    const deleted: {
+      languageCode: string;
+      fileName: string;
+      keys: string[];
+    }[] = [];
+    for (const language of targetLanguages) {
+      if (
+        language.languageCode === sourceARB.language.languageCode ||
+        excludeSet.has(language.languageCode)
+      ) {
+        continue;
+      }
+      const targetArbPath =
+        await this.languageService.getARBPathFromLanguageCode(
+          language.languageCode,
+        );
+      const keys = this.arbValidationRepository.getUnusedKeys(
+        sourceARB.data,
+        await this.readTargetData(targetArbPath),
+      );
+      if (keys.length === 0) {
+        continue;
+      }
+      await this.arbService.deleteKeys(targetArbPath, keys);
+      deleted.push({
+        languageCode: language.languageCode,
+        fileName: path.basename(targetArbPath),
+        keys,
+      });
+    }
+    return { deleted };
   }
 
   // ===========================================================================

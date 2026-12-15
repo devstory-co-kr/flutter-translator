@@ -100,7 +100,11 @@ async function main() {
       description:
         "List target languages that have untranslated strings (missing, or " +
         "whose source value changed since the last translation), with the " +
-        "count for each. Call this first to see what needs translating.",
+        "count for each, and `unusedKeys`: keys the target ARB file has but " +
+        "the source does not (leftovers of deleted source keys, \"@\" " +
+        "metadata included). Call this first to see what needs translating. " +
+        "If any target has unusedKeys, show them to the user and, once the " +
+        "user confirms, remove them with delete_unused_keys.",
       inputSchema: {},
     },
     async () => asResult(await callBridge({ action: "list" }))
@@ -124,9 +128,17 @@ async function main() {
         "length rather than translating the source literally. These are " +
         "Flutter app UI strings (button labels, status text, messages), so " +
         "keep translations concise and natural for an app UI and preserve " +
-        "placeholders like {count}. Then call finish_translation with the " +
-        "translations for this key, then call start_translation again for the " +
-        "next key. Repeat until totalRemaining is 0.",
+        "placeholders like {count}. When the source was edited after the last " +
+        "translation, `item` also has `previousSource` (the source at the " +
+        "last translation) and `current` (the existing translation per " +
+        "language code). Compare previousSource with source: if the edit " +
+        "keeps the meaning (typo, punctuation, capitalization, whitespace) " +
+        "and every language in missingIn has a current translation, call " +
+        "keep_translation instead of translating. If the meaning changed, " +
+        "translate it again. If you cannot tell, show the user both source " +
+        "strings and ask before deciding. Then call finish_translation with " +
+        "the translations for this key, then call start_translation again " +
+        "for the next key. Repeat until totalRemaining is 0.",
       inputSchema: {},
     },
     async () => asResult(await callBridge({ action: "start" }))
@@ -168,6 +180,41 @@ async function main() {
       translations: Record<string, string>;
     }) =>
       asResult(await callBridge({ action: "finish", sessionId, translations }))
+  );
+
+  server.registerTool(
+    "keep_translation",
+    {
+      title: "Keep the existing ARB translations for one key",
+      description:
+        "For a key from start_translation whose source was edited without " +
+        "changing its meaning (it has `previousSource` and `current`), keep " +
+        "the existing translations as they are and mark the key as " +
+        "translated. Fails if a language in missingIn has no translation to " +
+        "keep; translate that key with finish_translation instead. On " +
+        "success, call start_translation again for the next key.",
+      inputSchema: {
+        sessionId: z.string().describe("sessionId from start_translation"),
+      },
+    },
+    async ({ sessionId }: { sessionId: string }) =>
+      asResult(await callBridge({ action: "keep", sessionId }))
+  );
+
+  server.registerTool(
+    "delete_unused_keys",
+    {
+      title: "Delete unused keys from target ARB files",
+      description:
+        "Delete every key that a target ARB file has but the source does " +
+        "not (the `unusedKeys` from list_targets) from all target languages " +
+        "except the user's hand-maintained reference languages. This edits " +
+        "the files, so show the user the keys from list_targets and get " +
+        "their confirmation before calling it. Returns the deleted keys per " +
+        "language.",
+      inputSchema: {},
+    },
+    async () => asResult(await callBridge({ action: "delete_unused" }))
   );
 
   server.registerTool(

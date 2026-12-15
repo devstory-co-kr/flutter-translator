@@ -2,6 +2,13 @@
 
 All notable changes to the [flutter-translator extension](https://marketplace.visualstudio.com/items?itemName=DevStory.flutter-translator) will be documented in this file.
 
+## [2.7.0] - 26.12.15
+
+### Added
+
+- `ARB - Check` now reports keys whose source value changed since the last translation, keys missing from the translation history (with a `Keep current translation` action that records the current source value in the history), and keys that exist only in a target ARB file (with a `Delete` action) — the same cases `ARB - Translate` updates or deletes.
+- Add the `keep_translation` and `delete_unused_keys` Claude Code MCP tools. `start_translation` returns the previous source and the current translations for an edited source string, so Claude keeps the translations of a minor edit and re-translates a change of meaning, and `list_targets` lists the unused keys of each target ARB file.
+
 ## [2.6.5] - 26.10.26
 
 ### Fixed

@@ -59,6 +59,9 @@ export class ARBCheckCmd {
       [InvalidType.invalidParentheses]: `${InvalidType.invalidParentheses}`,
       [InvalidType.invalidParameterName]: `${InvalidType.invalidParameterName}`,
       [InvalidType.undecodedHtmlEntityExists]: `${InvalidType.undecodedHtmlEntityExists}`,
+      [InvalidType.sourceChanged]: `${InvalidType.sourceChanged}`,
+      [InvalidType.notInHistory]: `${InvalidType.notInHistory}`,
+      [InvalidType.unusedKey]: `${InvalidType.unusedKey}`,
     };
     const selectItem = await Dialog.showSectionedPicker<
       ValidationResult,

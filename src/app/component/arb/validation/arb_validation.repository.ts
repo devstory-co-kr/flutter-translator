@@ -120,6 +120,65 @@ export class ARBValidationRepository extends BaseDisposable {
   }
 
   /**
+   * Keys the target ARB has but the source does not, "@" metadata included.
+   * ARB - Translate removes them, so they are reported as leftovers.
+   */
+  public getUnusedKeys(
+    sourceData: Record<string, string>,
+    targetData: Record<string, string>
+  ): string[] {
+    return Object.keys(targetData).filter(
+      (key) => sourceData[key] === undefined
+    );
+  }
+
+  /**
+   * Compare the source against the translation history (the source values at
+   * the last translation) and the target, the same way ARB - Translate decides
+   * what to update and delete.
+   */
+  public *generateHistoryValidationResult(
+    sourceARB: ARB,
+    sourceValidation: ARBValidation,
+    targetARB: ARB,
+    historyData: Record<string, string>
+  ): Generator<ValidationResult, undefined, ValidationResult> {
+    for (const key of Object.keys(sourceValidation)) {
+      if (key === "@@locale" || targetARB.data[key] === undefined) {
+        // a missing key is reported as InvalidType.keyNotFound
+        continue;
+      }
+      const historyValue: string | undefined = historyData[key];
+      if (historyValue === undefined) {
+        yield <ValidationResult>{
+          sourceValidationData: sourceValidation[key],
+          invalidType: InvalidType.notInHistory,
+          sourceARB,
+          targetARB,
+          key,
+        };
+      } else if (historyValue !== sourceARB.data[key]) {
+        yield <ValidationResult>{
+          sourceValidationData: sourceValidation[key],
+          invalidType: InvalidType.sourceChanged,
+          sourceARB,
+          targetARB,
+          key,
+        };
+      }
+    }
+
+    for (const key of this.getUnusedKeys(sourceARB.data, targetARB.data)) {
+      yield <ValidationResult>{
+        invalidType: InvalidType.unusedKey,
+        sourceARB,
+        targetARB,
+        key,
+      };
+    }
+  }
+
+  /**
    * Highlight problematic areas in the source and target arb files
    */
   public async highlight(sourceARB: ARB, targetARB: ARB, key: string) {
@@ -138,10 +197,28 @@ export class ARBValidationRepository extends BaseDisposable {
       const targetKeyPosition = Editor.search(targetEditor, `"${key}"`);
 
       // highlight
+      if (sourceARB.data[key] === undefined || !sourceKeyPosition) {
+        // The key exists only in the target arb file
+        if (targetKeyPosition) {
+          Highlight.add(targetEditor, HighlightType.red, targetKeyPosition.line);
+        }
+        this.pushDisposable(
+          vscode.workspace.onDidChangeTextDocument((event) => {
+            if (
+              event.document === targetDocument &&
+              !event.document.getText().includes(`"${key}"`)
+            ) {
+              Highlight.clear();
+              this.disposed();
+            }
+          })
+        );
+        return;
+      }
       const sourceHighlightedRange = Highlight.add(
         sourceEditor,
         HighlightType.green,
-        sourceKeyPosition!.line
+        sourceKeyPosition.line
       );
       if (targetKeyPosition) {
         // If the key exists in the target arb file

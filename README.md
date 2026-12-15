@@ -58,6 +58,9 @@ This is a extension created based on an environment using **Flutter** and **Fast
 
 1. Configure the Flutter project localizations environment by referring to the [documentation](https://docs.flutter.dev/ui/accessibility-and-internationalization/internationalization).
 1. Run `Flutter Translator: ARB - Translate`
+1. Run `Flutter Translator: ARB - Check` to validate the translation results. Besides placeholders, parentheses, line breaks, HTML entities, and excluded keywords, it reports:
+   - keys whose source value changed since the last translation, and keys missing from the translation `history`. Select `Keep current translation` to record the current source value in the `history` without re-translating.
+   - keys that exist only in a target ARB file (including `@` metadata). Select `Delete` to remove them.
 
 ### Metadata
 
@@ -342,9 +345,11 @@ While the project is open in VS Code, the extension runs a localhost bridge so t
 
 **ARB tools**
 
-- `list_targets` : lists target languages that have untranslated strings, with the count for each. A key counts as untranslated when it is missing from the target ARB file, or when its source value changed since the last translation (tracked in the same `history.json` as `ARB - Translate`).
-- `start_translation` : returns one untranslated key together with every target language it is still missing in, the source string, and the matching wording from your hand-maintained reference languages so Claude can match the intended meaning, tone, and length. Claude translates that single key into all of those languages at once.
+- `list_targets` : lists target languages that have untranslated strings, with the count for each. A key counts as untranslated when it is missing from the target ARB file, or when its source value changed since the last translation (tracked in the same `history.json` as `ARB - Translate`). It also lists `unusedKeys`: keys a target ARB file has but the source does not.
+- `start_translation` : returns one untranslated key together with every target language it is still missing in, the source string, and the matching wording from your hand-maintained reference languages so Claude can match the intended meaning, tone, and length. Claude translates that single key into all of those languages at once. When the source was edited after the last translation, it also returns the previous source and the current translations, so Claude can tell a minor edit from a change of meaning (and asks you when it cannot tell).
 - `finish_translation` : validates placeholders, writes and caches the passing translations into each target ARB file (keeping the source key order), and returns any failing items for re-translation.
+- `keep_translation` : keeps the existing translations of a key whose source edit does not change its meaning (a typo or punctuation fix), and only records the new source value in the history.
+- `delete_unused_keys` : removes the `unusedKeys` from every target ARB file except the reference languages. Claude asks for your confirmation first.
 
 Claude Code repeats the start/finish calls one key at a time until everything is translated.
 

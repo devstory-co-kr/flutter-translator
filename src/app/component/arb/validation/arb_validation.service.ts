@@ -7,6 +7,7 @@ import { Dialog } from "../../../util/dialog";
 import { Link } from "../../../util/link";
 import { Toast } from "../../../util/toast";
 import { ConfigService, LanguageCode } from "../../config/config";
+import { HistoryService } from "../../history/history.service";
 import { Language } from "../../language/language";
 import { LanguageService } from "../../language/language.service";
 import { TranslationResult } from "../../translation/translation";
@@ -21,6 +22,7 @@ interface InitParams {
   languageService: LanguageService;
   translationService: TranslationService;
   arbValidationRepository: ARBValidationRepository;
+  historyService: HistoryService;
 }
 
 enum RetranslateScope {
@@ -29,24 +31,38 @@ enum RetranslateScope {
   all = "all",
 }
 
+enum HistoryAction {
+  keepSelection = "keepSelection",
+  keepType = "keepType",
+  openGoogleTranslate = "openGoogleTranslate",
+}
+
+enum UnusedKeyAction {
+  deleteSelection = "deleteSelection",
+  deleteType = "deleteType",
+}
+
 export class ARBValidationService {
   private arbService: ARBService;
   private configService: ConfigService;
   private languageService: LanguageService;
   private translationService: TranslationService;
   private arbValidationRepository: ARBValidationRepository;
+  private historyService: HistoryService;
   constructor({
     arbService,
     configService,
     languageService,
     translationService,
     arbValidationRepository,
+    historyService,
   }: InitParams) {
     this.arbService = arbService;
     this.configService = configService;
     this.languageService = languageService;
     this.translationService = translationService;
     this.arbValidationRepository = arbValidationRepository;
+    this.historyService = historyService;
   }
 
   public async getValidationResultList(
@@ -160,8 +176,141 @@ export class ARBValidationService {
           this.decodeHtmlEntities(targetARB, [key]);
         }
         break;
+      case InvalidType.sourceChanged:
+      case InvalidType.notInHistory:
+        await this.handleHistoryResult(validationResult, validationResultList);
+        break;
+      case InvalidType.unusedKey:
+        await this.handleUnusedKeyResult(
+          validationResult,
+          validationResultList
+        );
+        break;
     }
     return false;
+  }
+
+  private async handleHistoryResult(
+    validationResult: ValidationResult,
+    validationResultList: ValidationResult[]
+  ) {
+    const { sourceARB, targetARB, invalidType, key } = validationResult;
+    const sameTypeKeys = [
+      ...new Set(
+        validationResultList
+          .filter((v) => v.invalidType === invalidType)
+          .map((v) => v.key)
+      ),
+    ];
+    const action = (
+      await vscode.window.showQuickPick(
+        [
+          {
+            label: "Keep current translation of the selected key (1)",
+            detail:
+              "Record the current source value in the translation history for every language.",
+            data: HistoryAction.keepSelection,
+          },
+          {
+            label: `Keep current translation - ${invalidType} (${sameTypeKeys.length.toLocaleString()})`,
+            detail:
+              "Record the current source values in the translation history for every language.",
+            data: HistoryAction.keepType,
+          },
+          {
+            label: "Open Google Translate website",
+            data: HistoryAction.openGoogleTranslate,
+          },
+        ],
+        {
+          ignoreFocusOut: true,
+          title: invalidType,
+          placeHolder: "Please select the next action.",
+        }
+      )
+    )?.data;
+    if (!action) {
+      return;
+    }
+    switch (action) {
+      case HistoryAction.keepSelection:
+        this.keepTranslation(sourceARB, [key]);
+        break;
+      case HistoryAction.keepType:
+        this.keepTranslation(sourceARB, sameTypeKeys);
+        break;
+      case HistoryAction.openGoogleTranslate:
+        await Link.openGoogleTranslateWebsite({
+          sourceLanguage: sourceARB.language,
+          targetLanguage: targetARB.language,
+          text: sourceARB.data[key],
+          isConfirm: false,
+        });
+        break;
+    }
+  }
+
+  // Keep the existing translations by recording the current source values in
+  // the translation history, so they are no longer reported as changed.
+  private keepTranslation(sourceARB: ARB, keys: string[]) {
+    const historyData = { ...this.historyService.get().data };
+    for (const key of keys) {
+      historyData[key] = sourceARB.data[key];
+    }
+    this.historyService.update(historyData);
+    Toast.i(`🟢 Kept the current translation of ${keys.length} keys.`);
+  }
+
+  private async handleUnusedKeyResult(
+    validationResult: ValidationResult,
+    validationResultList: ValidationResult[]
+  ) {
+    const sameTypeResults = validationResultList.filter(
+      (v) => v.invalidType === InvalidType.unusedKey
+    );
+    const action = (
+      await vscode.window.showQuickPick(
+        [
+          {
+            label: "Delete the selected key (1)",
+            data: UnusedKeyAction.deleteSelection,
+          },
+          {
+            label: `Delete all - ${
+              InvalidType.unusedKey
+            } (${sameTypeResults.length.toLocaleString()})`,
+            data: UnusedKeyAction.deleteType,
+          },
+        ],
+        {
+          ignoreFocusOut: true,
+          title: InvalidType.unusedKey,
+          placeHolder: "Please select the next action.",
+        }
+      )
+    )?.data;
+    if (!action) {
+      return;
+    }
+    switch (action) {
+      case UnusedKeyAction.deleteSelection:
+        await this.deleteUnusedKeys([validationResult]);
+        break;
+      case UnusedKeyAction.deleteType:
+        await this.deleteUnusedKeys(sameTypeResults);
+        break;
+    }
+  }
+
+  private async deleteUnusedKeys(validationResultList: ValidationResult[]) {
+    const keysByFilePath: Record<string, string[]> = {};
+    for (const { targetARB, key } of validationResultList) {
+      (keysByFilePath[targetARB.filePath] ??= []).push(key);
+    }
+    for (const [filePath, keys] of Object.entries(keysByFilePath)) {
+      await this.arbService.deleteKeys(filePath, keys);
+    }
+    Toast.i(`🟢 Deleted ${validationResultList.length} keys.`);
   }
 
   private async selectNextAction(
@@ -318,6 +467,7 @@ export class ARBValidationService {
     }
 
     const exclude = this.configService.getTranslationExclude();
+    const history = this.historyService.get();
     for (const targetLanguage of targetLanguages) {
       if (targetLanguage.languageCode === sourceArb.language.languageCode) {
         continue;
@@ -343,6 +493,12 @@ export class ARBValidationService {
         sourceValidation,
         targetArb,
         targetValidation
+      );
+      yield* this.arbValidationRepository.generateHistoryValidationResult(
+        sourceArb,
+        sourceValidation,
+        targetArb,
+        history.data
       );
     }
   }

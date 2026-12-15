@@ -142,6 +142,7 @@ export class Registry {
       languageService: this.languageService,
       translationService: this.translationService,
       arbValidationRepository: this.arbValidationRepository,
+      historyService: this.historyService,
     }
   );
   private googleAuthService: GoogleAuthService = new GoogleAuthService({
